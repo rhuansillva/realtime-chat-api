@@ -26,6 +26,7 @@ COPY --from=deps /app/vendor ./vendor
 COPY . .
 RUN composer dump-autoload --optimize --classmap-authoritative --no-dev \
     && php artisan package:discover --ansi \
+    && cp vendor/laravel/octane/src/Commands/stubs/frankenphp-worker.php public/frankenphp-worker.php \
     && rm /usr/bin/composer \
     && adduser -D -u 1000 app \
     && mkdir -p storage/framework/cache storage/framework/views storage/logs bootstrap/cache \
