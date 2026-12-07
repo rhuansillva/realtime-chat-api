@@ -10,9 +10,13 @@ resources:
   - api.yaml
   - reverb.yaml
   - worker.yaml
+  - web.yaml
   - ingress.yaml
 
 images:
   - name: realtime-chat-api
     newName: ghcr.io/example/realtime-chat-api
+    newTag: latest
+  - name: realtime-chat-web
+    newName: ghcr.io/example/realtime-chat-web
     newTag: latest

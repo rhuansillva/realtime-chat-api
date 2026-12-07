@@ -16,3 +16,4 @@ frankenphp-worker.php
 deploy
 docker-compose*.yml
 .phpunit.result.cache
+frontend

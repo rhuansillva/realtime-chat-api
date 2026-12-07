@@ -1,19 +1,23 @@
-# Realtime Chat API
+# Realtime Chat
 
-API de chat em tempo real (só backend) construída com **Laravel 13**, **Octane + FrankenPHP**, **Reverb** (WebSockets), **Sanctum**, **PostgreSQL** com réplica de leitura, **RabbitMQ** (filas quorum + dead-letter) e **Redis**. O foco está em alta disponibilidade: tudo roda com réplicas, e uma demo derruba containers enquanto o sistema recebe carga, sem perder mensagens.
+Chat em tempo real com API em **Laravel 13**, **Octane + FrankenPHP**, **Reverb** (WebSockets), **Sanctum**, **PostgreSQL** com réplica de leitura, **RabbitMQ** (filas quorum + dead-letter) e **Redis**, e frontend em **Vue 3 + TypeScript**. O foco está em alta disponibilidade: tudo roda com réplicas, e uma demo derruba containers enquanto o sistema recebe carga, sem perder mensagens.
+
+![Sala com duas pessoas online, mensagens e aviso de digitando](docs/screenshot-sala.png)
 
 - Salas com presença online (presence channels), indicador "digitando…" (whisper) e histórico paginado por cursor
+- Frontend Vue com envio otimista, reenvio seguro e ressincronização automática quando a conexão cai
 - Envio idempotente (`client_message_id`), broadcast assíncrono via RabbitMQ e rate limiting
-- Docker Compose com Nginx, 2 réplicas de API/Reverb/workers, Postgres primário + réplica e cluster RabbitMQ de 3 nós
+- Docker Compose com Nginx, 2 réplicas de front/API/Reverb/workers, Postgres primário + réplica e cluster RabbitMQ de 3 nós
 - Manifests Kubernetes (HPA, PDB, probes) e Terraform na AWS (EKS, RDS Multi-AZ, ElastiCache, Amazon MQ)
-- CI no GitHub Actions: Pint, testes contra Postgres/RabbitMQ reais, validação de IaC e build da imagem
+- CI no GitHub Actions: Pint, testes contra Postgres/RabbitMQ reais, testes do front, E2E com Playwright na stack completa, validação de IaC e build das imagens
 
 ## Arquitetura
 
 ```mermaid
 flowchart LR
-    C[Clientes<br/>HTTP + WebSocket] --> N[Nginx / Ingress]
+    C[Navegador<br/>Vue SPA] --> N[Nginx / Ingress]
 
+    N -- "/ (estático)" --> WEB[Frontend<br/>Nginx x2]
     N -- "/api/*" --> A1[API Octane #1]
     N -- "/api/*" --> A2[API Octane #2]
     N -- "/app (WS)" --> R1[Reverb #1]
@@ -64,6 +68,7 @@ docker compose up -d --build --wait
 
 | Serviço | Endereço |
 |---|---|
+| Frontend | http://localhost:8000 |
 | API | http://localhost:8000/api/v1 |
 | WebSocket (Reverb) | ws://localhost:8000/app/chat-key |
 | RabbitMQ Management | http://localhost:15673 (chat / secret) |
@@ -96,6 +101,15 @@ php artisan reverb:start --port=8081
 php artisan queue:work rabbitmq --queue=broadcasts,default --sleep=0.1
 ```
 
+Frontend em modo dev (hot reload), apontando para a stack do compose em `:8000`:
+
+```bash
+cd frontend
+npm install
+cp .env.example .env
+npm run dev        # http://localhost:5173 (o Vite repassa /api e /app para :8000)
+```
+
 ### Testes
 
 ```bash
@@ -116,6 +130,45 @@ Os testes usam o banco `testing` no Postgres (criado pelo script de init do prim
 | `BroadcastPublisherTest` | reconexão após queda do broker; mensagem aceita mesmo sem fila |
 | `OctaneSafetyTest` | nada de singletons com estado, nada de `static` mutável, auth sem vazamento |
 | `RabbitMQQueueTest` | filas quorum + DLX, consumo com ack, job falho na `*.failed` |
+
+Frontend:
+
+```bash
+cd frontend
+npm run lint && npm run typecheck
+npm test                 # 22 testes (Vitest)
+npx playwright test      # E2E contra a stack do compose (http://localhost:8000)
+```
+
+| Arquivo | Cobre |
+|---|---|
+| `lib/messages.spec.ts` | merge sem duplicatas (WS, resposta do POST e resync em qualquer ordem), ordenação, agrupamento |
+| `stores/room.spec.ts` | envio otimista, WS antes da resposta, falha e retry com o mesmo `client_message_id` |
+| `lib/typing.spec.ts` | throttle do aviso de digitando e expiração |
+| `api/http.spec.ts` | erros tipados (422, 429 com `Retry-After`, 401) |
+| `components/Composer.spec.ts` | Enter envia, Shift+Enter quebra linha |
+| `e2e/chat.spec.ts` | dois navegadores: entrar na sala, presença, digitando, mensagens nos dois sentidos, saída |
+
+## Frontend
+
+SPA em Vue 3 (`<script setup>`, TypeScript), Vue Router, Pinia, Tailwind CSS v4 e `laravel-echo` + `pusher-js`, em `frontend/`. É servida pelo mesmo Nginx da API, na mesma origem, então não precisa de CORS.
+
+**O que tem:**
+
+- cadastro e login com erros por campo, e aviso de "tente em N s" quando o rate limit bloqueia;
+- lista de salas (todas ou só as minhas), criar sala, entrar e sair;
+- histórico com scroll infinito para cima (`?before=`), mensagens agrupadas por autor e por dia;
+- quem está online (anel âmbar no avatar) e painel de membros;
+- "Fulano está digitando…" via whisper;
+- banner quando a conexão em tempo real cai, com ressincronização automática quando ela volta;
+- layout responsivo: no celular, as salas abrem num menu lateral.
+
+**Decisões:**
+
+- **Envio otimista com reenvio seguro.** A mensagem aparece na hora como "enviando", com um `client_message_id` gerado no navegador (`crypto.randomUUID()`). Se o envio falhar (rede, 5xx, 429), ela fica marcada e "Tentar de novo" reenvia com o **mesmo** id. Se a primeira tentativa tiver chegado a gravar, a API devolve a mensagem existente em vez de duplicar.
+- **Uma lista, três fontes.** A mesma mensagem pode chegar pela resposta do POST, pelo evento `message.sent` e pela ressincronização, em qualquer ordem. `mergeMessages` deduplica por (autor, `client_message_id`) e ordena pelo `id` do servidor.
+- **Ressincronização.** Quando o WebSocket reconecta, o pusher-js se reinscreve no canal e o front busca a página mais recente do histórico. Faz isso duas vezes, com 2 s de intervalo, porque a leitura vem da réplica do Postgres.
+- **Token no `localStorage`.** É simples e sobrevive a recarregar a página, mas fica acessível a scripts da página. O Nginx do front envia uma Content-Security-Policy restrita (scripts só da própria origem) para reduzir o risco de XSS. A alternativa, autenticação SPA do Sanctum com cookie `HttpOnly`, exige sessão e CSRF.
 
 ## API
 
@@ -173,7 +226,7 @@ Para buscar a próxima página, use `?before={meta.next_before}`. A consulta usa
 
 Com Laravel Echo: `Echo.join('room.1').here(...).joining(...).leaving(...).listen('.message.sent', ...).listenForWhisper('typing', ...)`.
 
-Como não há frontend, `scripts/ws-client/client.mjs` é um cliente de linha de comando que fala o protocolo:
+Além do frontend, `scripts/ws-client/client.mjs` é um cliente de linha de comando que fala o protocolo (usado pelos scripts de smoke e de failover):
 
 ```bash
 cd scripts/ws-client && npm install
@@ -182,7 +235,7 @@ TOKEN=... ROOM_ID=1 API_URL=http://localhost:8000 WS_URL=ws://localhost:8000 nod
 
 ## Decisões técnicas
 
-**Broadcast via fila em vez de síncrono.** A API não espera o Reverb: grava, publica o job e responde. Se o Reverb estiver lento ou fora do ar, o envio continua funcionando; o worker repete com backoff (1s, 5s, 15s, 30s) e, esgotadas as 5 tentativas, a mensagem vai para a `broadcasts.failed`. O payload vai dentro do job, então o worker não consulta o banco (e não corre o risco de ler a réplica antes de a mensagem chegar nela).
+**Broadcast via fila em vez de síncrono.** A API não espera o Reverb: grava, publica o job e responde. Se o Reverb estiver lento ou fora do ar, o envio continua funcionando; o worker repete com backoff (1s, 2s, 5s, 10s) e, esgotadas as 5 tentativas, a mensagem vai para a `broadcasts.failed`. O payload vai dentro do job, então o worker não consulta o banco (e não corre o risco de ler a réplica antes de a mensagem chegar nela).
 
 **Filas quorum + dead-letter.** Filas quorum replicam cada mensagem entre os nós do cluster (Raft) e sobrevivem à queda de um nó, ao contrário das classic queues espelhadas, que estão obsoletas. Um job que falha em definitivo é rejeitado pelo driver, e o broker o encaminha para a exchange `chat.dlx`. `php artisan rabbitmq:setup` declara essa topologia com os mesmos argumentos que o driver usa, pois argumentos divergentes causariam `PRECONDITION_FAILED`.
 
@@ -228,22 +281,23 @@ Resultado de uma execução:
 
 ```
 ================ Resultado ================
-Requisições enviadas:          220
-Respostas 2xx:                 220
-Códigos HTTP (resposta final): 220×201
+Requisições enviadas:          215
+Respostas 2xx:                 215
+Códigos HTTP (resposta final): 215×201
 Reenvios do cliente (5xx/timeout, mesmo client_message_id): 0
-Mensagens no banco:            220
-Eventos recebidos no WS:       161 (reconexões: 4, recuperadas do histórico: 59)
-Mensagens vistas pelo cliente: 220
+Mensagens no banco:            215
+Eventos recebidos no WS:       215 (reconexões: 1, recuperadas do histórico: 80)
+Mensagens vistas pelo cliente: 215 (convergiu 0s após o fim da carga)
 Mensagens na DLQ:              0
-Lag da réplica Postgres:       00:00:00.002117
+Lag da réplica Postgres:       00:00:00.001181
 ===========================================
 ```
 
 O que isso mostra:
 
 - **Nenhuma mensagem perdida nem duplicada.** Requests que estavam em andamento numa réplica derrubada às vezes recebem `504`. O cliente da demo reenvia com o **mesmo** `client_message_id`, como um cliente real deve fazer, e a idempotência garante uma única gravação. Em algumas execuções aparecem alguns reenvios; o total no banco continua igual ao enviado.
-- **O WebSocket é best-effort; o histórico é a fonte da verdade.** Eventos emitidos enquanto o cliente reconectava não chegam pelo WS. O cliente busca `GET /messages` ao se inscrever de novo (duas vezes, porque a leitura vem da réplica) e recupera o que faltou.
+- **O WebSocket é best-effort; o histórico é a fonte da verdade.** Eventos emitidos enquanto o cliente reconectava não chegam pelo WS. O cliente busca `GET /messages` ao se inscrever de novo (duas vezes, porque a leitura vem da réplica) e recupera o que faltou. "Eventos recebidos" conta também entregas repetidas (at-least-once), que o cliente descarta.
+- **Broadcasts atrasados, não perdidos.** Logo depois de um Reverb cair ou voltar, o DNS do serviço ainda pode apontar para uma instância que não aceita conexões. O job falha e volta à fila com backoff (1, 2, 5 e 10 s). A demo espera o cliente convergir com o banco e informa quanto tempo levou.
 
 Para derrubar algo à mão:
 
@@ -255,7 +309,7 @@ docker compose exec rabbitmq-2 rabbitmq-queues quorum_status broadcasts
 
 ## Kubernetes
 
-`deploy/k8s` (kustomize): Deployments `api`, `reverb` e `worker`, Job de migração, Services, Ingress (ingress-nginx, `/app` para o Reverb), HPA (CPU; memória também no Reverb, porque ela cresce com o número de conexões) e PodDisruptionBudgets.
+`deploy/k8s` (kustomize): Deployments `web`, `api`, `reverb` e `worker`, Job de migração, Services, Ingress (ingress-nginx: `/api` para a API, `/app` para o Reverb, o resto para o front), HPA (CPU; memória também no Reverb, porque ela cresce com o número de conexões) e PodDisruptionBudgets.
 
 - `maxUnavailable: 0` no rolling update e `topologySpreadConstraints` por zona e por nó
 - startup, readiness e liveness probes em `/up` (API e Reverb); `preStop` para o pod sair dos endpoints antes do SIGTERM
@@ -297,7 +351,9 @@ Os outputs (`db_host`, `db_read_host`, `redis_url`, `rabbitmq_host`) preenchem o
 - **lint**: `pint --test`
 - **tests**: PHP 8.3 com Postgres, RabbitMQ e Redis como services (a suíte de integração usa o RabbitMQ real)
 - **iac**: `kubeconform -strict` nos manifests e `terraform fmt/validate`
-- **build**: imagem Docker com cache do GitHub Actions; push para o GHCR só na `main`
+- **frontend**: ESLint, `vue-tsc`, Vitest e build
+- **e2e**: sobe a stack inteira com `docker compose`, roda `scripts/smoke.sh` e o Playwright
+- **build**: imagens da API e do front com cache do GitHub Actions; push para o GHCR só na `main`
 
 ## Estrutura
 
@@ -313,6 +369,7 @@ app/
 docker/                                entrypoint, nginx, postgres (replicação), rabbitmq (cluster)
 deploy/k8s/                            manifests (kustomize)
 deploy/terraform/                      AWS
+frontend/                              SPA Vue 3 (src/{api,stores,realtime,lib,components,views}, e2e/)
 scripts/                               smoke.sh, failover-demo.sh, ws-client/
 tests/{Feature,Integration}
 ```

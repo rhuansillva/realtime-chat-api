@@ -33,7 +33,7 @@ class BroadcastMessageJobTest extends TestCase
 
         $this->assertSame('broadcasts', $job->queue);
         $this->assertSame(5, $job->tries);
-        $this->assertSame([1, 5, 15, 30], $job->backoff());
+        $this->assertSame([1, 2, 5, 10], $job->backoff());
         $this->assertTrue($job->afterCommit);
     }
 }

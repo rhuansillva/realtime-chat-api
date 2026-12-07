@@ -29,7 +29,7 @@ class BroadcastMessageJob implements ShouldQueue
 
     public function backoff(): array
     {
-        return [1, 5, 15, 30];
+        return [1, 2, 5, 10];
     }
 
     public function handle(): void

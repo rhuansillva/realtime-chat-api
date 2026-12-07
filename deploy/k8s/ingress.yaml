@@ -21,7 +21,15 @@ spec:
             pathType: Prefix
             backend:
               service: { name: reverb, port: { name: ws } }
-          - path: /
+          - path: /api
             pathType: Prefix
             backend:
               service: { name: api, port: { name: http } }
+          - path: /up
+            pathType: Exact
+            backend:
+              service: { name: api, port: { name: http } }
+          - path: /
+            pathType: Prefix
+            backend:
+              service: { name: web, port: { name: http } }

@@ -68,8 +68,14 @@ sleep 4;  say "♻️  Religando containers derrubados (papel do orquestrador)"
 docker start "$(c api-1)" "$(c worker-1)" "$(c rabbitmq-1-1)" "$(c reverb-2)" >/dev/null
 
 wait "${LOAD_PIDS[@]}"
-say "Carga encerrada; aguardando a fila esvaziar"
-sleep 5
+say "Carga encerrada; aguardando o cliente WS convergir com o banco (retries da fila em andamento)"
+seen_count() { grep -E '"message\.(sent|recovered)"' "$WORK/ws.log" | grep -oE '"data":\{"id":[0-9]+' | sort -u | wc -l; }
+CONVERGE_START=$(date +%s)
+for _ in $(seq 1 40); do
+  [ "$(seen_count)" -ge "$(psql_primary "select count(*) from messages where room_id = $ROOM")" ] && break
+  sleep 1
+done
+CONVERGED_IN=$(( $(date +%s) - CONVERGE_START ))
 
 TOTAL=$(wc -l < "$WORK/codes")
 OK=$(grep -cE '^20[01]$' "$WORK/codes" || true)
@@ -89,7 +95,7 @@ echo "Códigos HTTP (resposta final): $(sort "$WORK/codes" | uniq -c | awk '{pri
 echo "Reenvios do cliente (5xx/timeout, mesmo client_message_id): $RETRIES"
 echo "Mensagens no banco:            $IN_DB"
 echo "Eventos recebidos no WS:       $WS_RECEIVED (reconexões: $RECONNECTS, recuperadas do histórico: $WS_RECOVERED)"
-echo "Mensagens vistas pelo cliente: $WS_UNIQUE"
+echo "Mensagens vistas pelo cliente: $WS_UNIQUE (convergiu ${CONVERGED_IN}s após o fim da carga)"
 echo "Mensagens na DLQ:              ${DLQ:-0}"
 echo "Lag da réplica Postgres:       $(psql_primary "select coalesce(replay_lag::text, '0 (em dia)') from pg_stat_replication limit 1")"
 echo "==========================================="
