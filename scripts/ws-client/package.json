@@ -1,0 +1,12 @@
+{
+  "name": "realtime-chat-ws-client",
+  "private": true,
+  "type": "module",
+  "description": "Cliente de linha de comando para testar o presence channel da API (protocolo Pusher/Reverb).",
+  "scripts": {
+    "start": "node client.mjs"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}
