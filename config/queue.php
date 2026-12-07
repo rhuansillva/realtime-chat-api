@@ -31,6 +31,36 @@ return [
 
     'connections' => [
 
+        'rabbitmq' => [
+            'driver' => 'rabbitmq',
+            'queue' => env('RABBITMQ_QUEUE', 'default'),
+            'connection' => 'default',
+            'hosts' => [
+                [
+                    'host' => env('RABBITMQ_HOST', '127.0.0.1'),
+                    'port' => env('RABBITMQ_PORT', 5672),
+                    'user' => env('RABBITMQ_USER', 'guest'),
+                    'password' => env('RABBITMQ_PASSWORD', 'guest'),
+                    'vhost' => env('RABBITMQ_VHOST', '/'),
+                ],
+            ],
+            'secure' => env('RABBITMQ_SECURE', false),
+            'options' => [
+                'ssl_options' => [
+                    'cafile' => env('RABBITMQ_SSL_CAFILE'),
+                    'verify_peer' => env('RABBITMQ_SSL_VERIFY_PEER', true),
+                ],
+                'queue' => [
+                    'quorum' => env('RABBITMQ_QUORUM', true),
+                    'reroute_failed' => true,
+                    'failed_exchange' => env('RABBITMQ_FAILED_EXCHANGE', 'chat.dlx'),
+                    'failed_routing_key' => '%s.failed',
+                ],
+            ],
+            'after_commit' => true,
+            'worker' => env('RABBITMQ_WORKER', 'default'),
+        ],
+
         'sync' => [
             'driver' => 'sync',
         ],
@@ -122,7 +152,7 @@ return [
 
     'failed' => [
         'driver' => env('QUEUE_FAILED_DRIVER', 'database-uuids'),
-        'database' => env('DB_CONNECTION', 'sqlite'),
+        'database' => env('DB_CONNECTION', 'pgsql'),
         'table' => 'failed_jobs',
     ],
 

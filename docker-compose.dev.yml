@@ -1,0 +1,70 @@
+name: realtime-chat-dev
+
+x-postgres-env: &postgres-env
+  POSTGRES_USER: chat
+  POSTGRES_PASSWORD: secret
+  POSTGRES_DB: chat
+  REPLICATION_USER: replicator
+  REPLICATION_PASSWORD: replicator-secret
+
+services:
+  postgres-primary:
+    image: postgres:17-alpine
+    environment: *postgres-env
+    command: >
+      postgres -c wal_level=replica -c max_wal_senders=10
+      -c max_replication_slots=10 -c hot_standby=on
+    volumes:
+      - ./docker/postgres/primary-init.sh:/docker-entrypoint-initdb.d/10-replication.sh:ro
+      - pg-primary:/var/lib/postgresql/data
+    ports: ["55432:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U chat -d chat"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  postgres-replica:
+    image: postgres:17-alpine
+    user: postgres
+    environment:
+      <<: *postgres-env
+      PRIMARY_HOST: postgres-primary
+      PGDATA: /var/lib/postgresql/data/pgdata
+    entrypoint: ["/replica-entrypoint.sh"]
+    volumes:
+      - ./docker/postgres/replica-entrypoint.sh:/replica-entrypoint.sh:ro
+      - pg-replica:/var/lib/postgresql/data
+    ports: ["55433:5432"]
+    depends_on:
+      postgres-primary: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U chat -d chat"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: chat
+      RABBITMQ_DEFAULT_PASS: secret
+    ports: ["5672:5672", "15672:15672"]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  pg-primary:
+  pg-replica:
