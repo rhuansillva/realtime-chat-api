@@ -1,0 +1,39 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: realtime-chat-config
+data:
+  APP_NAME: Realtime Chat API
+  APP_ENV: production
+  APP_DEBUG: "false"
+  APP_URL: https://chat.example.com
+  LOG_CHANNEL: stderr
+  TRUSTED_PROXIES: "10.0.0.0/16"
+
+  DB_CONNECTION: pgsql
+  DB_HOST: chat-primary.xxxxxx.us-east-1.rds.amazonaws.com
+  DB_PORT: "5432"
+  DB_READ_HOST: chat-replica.xxxxxx.us-east-1.rds.amazonaws.com
+  DB_READ_PORT: "5432"
+  DB_DATABASE: chat
+  DB_SSLMODE: require
+
+  SESSION_DRIVER: array
+  CACHE_STORE: redis
+
+  QUEUE_CONNECTION: rabbitmq
+  RABBITMQ_HOST: b-xxxxxxxx.mq.us-east-1.amazonaws.com
+  RABBITMQ_PORT: "5671"
+  RABBITMQ_SECURE: "true"
+  RABBITMQ_VHOST: /
+
+  BROADCAST_CONNECTION: reverb
+  REVERB_HOST: reverb.realtime-chat.svc.cluster.local
+  REVERB_PORT: "8080"
+  REVERB_SCHEME: http
+  REVERB_SCALING_ENABLED: "true"
+  REVERB_APP_RATE_LIMITING_ENABLED: "true"
+  REVERB_ALLOWED_ORIGINS: https://chat.example.com
+
+  OCTANE_WORKERS: "4"
+  OCTANE_MAX_REQUESTS: "500"

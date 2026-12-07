@@ -1,0 +1,18 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: realtime-chat
+
+resources:
+  - namespace.yaml
+  - configmap.yaml
+  - secret.example.yaml
+  - migrate-job.yaml
+  - api.yaml
+  - reverb.yaml
+  - worker.yaml
+  - ingress.yaml
+
+images:
+  - name: realtime-chat-api
+    newName: ghcr.io/example/realtime-chat-api
+    newTag: latest
