@@ -1,0 +1,10 @@
+# cp terraform.tfvars.example terraform.tfvars
+name        = "realtime-chat"
+environment = "production"
+region      = "us-east-1"
+
+# Ambiente de demonstração mais barato:
+# db_instance_class   = "db.t4g.medium"
+# redis_node_type     = "cache.t4g.small"
+# mq_instance_type    = "mq.m5.large"   # CLUSTER_MULTI_AZ não aceita instâncias t3
+# node_instance_types = ["t3.large"]
