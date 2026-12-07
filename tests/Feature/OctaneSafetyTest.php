@@ -7,6 +7,7 @@ use App\Repositories\Contracts\MessageRepository;
 use App\Repositories\Contracts\RoomRepository;
 use App\Repositories\Contracts\UserRepository;
 use App\Services\AuthService;
+use App\Services\BroadcastPublisher;
 use App\Services\MessageService;
 use App\Services\RoomService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -21,7 +22,7 @@ class OctaneSafetyTest extends TestCase
     {
         foreach ([
             UserRepository::class, RoomRepository::class, MessageRepository::class,
-            AuthService::class, RoomService::class, MessageService::class,
+            AuthService::class, RoomService::class, MessageService::class, BroadcastPublisher::class,
         ] as $abstract) {
             $this->assertFalse($this->app->isShared($abstract), "{$abstract} não deve ser singleton");
             $this->assertNotSame($this->app->make($abstract), $this->app->make($abstract));

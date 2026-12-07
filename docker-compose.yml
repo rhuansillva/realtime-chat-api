@@ -1,0 +1,212 @@
+name: realtime-chat
+
+x-app: &app
+  image: realtime-chat-api:latest
+  build:
+    context: .
+    target: app
+  restart: unless-stopped
+  stop_grace_period: 30s
+  environment: &app-env
+    APP_NAME: Realtime Chat API
+    APP_KEY: ${APP_KEY:-base64:dGhpcy1pcy1hLWRlbW8ta2V5LWNoYW5nZS1tZS0xMjM=}
+    APP_URL: http://localhost:8000
+    DB_CONNECTION: pgsql
+    DB_HOST: postgres-primary
+    DB_PORT: 5432
+    DB_READ_HOST: postgres-replica
+    DB_READ_PORT: 5432
+    DB_DATABASE: chat
+    DB_USERNAME: chat
+    DB_PASSWORD: secret
+    SESSION_DRIVER: array
+    CACHE_STORE: redis
+    REDIS_HOST: redis
+    QUEUE_CONNECTION: rabbitmq
+    RABBITMQ_HOSTS: rabbitmq-1,rabbitmq-2,rabbitmq-3
+    RABBITMQ_USER: chat
+    RABBITMQ_PASSWORD: secret
+    BROADCAST_CONNECTION: reverb
+    REVERB_APP_ID: chat-app
+    REVERB_APP_KEY: chat-key
+    REVERB_APP_SECRET: chat-secret
+    REVERB_HOST: reverb
+    REVERB_PORT: 8080
+    REVERB_SCHEME: http
+    REVERB_SCALING_ENABLED: "true"
+    REVERB_APP_RATE_LIMITING_ENABLED: "true"
+    TRUSTED_PROXIES: ${CHAT_SUBNET:-10.89.0.0/24}
+    CHAT_AUTH_PER_MINUTE: ${DEMO_AUTH_PER_MINUTE:-120}
+  depends_on: &app-deps
+    migrate:
+      condition: service_completed_successfully
+
+x-postgres-env: &postgres-env
+  POSTGRES_USER: chat
+  POSTGRES_PASSWORD: secret
+  POSTGRES_DB: chat
+  REPLICATION_USER: replicator
+  REPLICATION_PASSWORD: replicator-secret
+
+x-rabbitmq: &rabbitmq
+  image: rabbitmq:4-management-alpine
+  restart: unless-stopped
+  environment:
+    RABBITMQ_DEFAULT_USER: chat
+    RABBITMQ_DEFAULT_PASS: secret
+    RABBITMQ_ERLANG_COOKIE: realtime-chat-demo-cookie
+  volumes:
+    - ./docker/rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+  healthcheck:
+    test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
+    interval: 10s
+    timeout: 10s
+    retries: 12
+    start_period: 20s
+
+services:
+  nginx:
+    image: nginx:1.29-alpine
+    ports: ["8000:80"]
+    volumes:
+      - ./docker/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      api: { condition: service_healthy }
+      reverb: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/nginx-health"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  api:
+    <<: *app
+    command: ["api"]
+    deploy:
+      replicas: 2
+    environment:
+      <<: *app-env
+      OCTANE_WORKERS: 2
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/up"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 15s
+
+  reverb:
+    <<: *app
+    command: ["reverb"]
+    deploy:
+      replicas: 2
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/up"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
+  worker:
+    <<: *app
+    command: ["worker"]
+    deploy:
+      replicas: 2
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep -f 'queue:work' > /dev/null"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  migrate:
+    <<: *app
+    command: ["migrate"]
+    restart: "no"
+    depends_on:
+      postgres-primary: { condition: service_healthy }
+      rabbitmq-1: { condition: service_healthy }
+      rabbitmq-2: { condition: service_healthy }
+      rabbitmq-3: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  postgres-primary:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment: *postgres-env
+    command: >
+      postgres -c wal_level=replica -c max_wal_senders=10
+      -c max_replication_slots=10 -c hot_standby=on
+    volumes:
+      - ./docker/postgres/primary-init.sh:/docker-entrypoint-initdb.d/10-replication.sh:ro
+      - pg-primary:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U chat -d chat"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  postgres-replica:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    user: postgres
+    environment:
+      <<: *postgres-env
+      PRIMARY_HOST: postgres-primary
+      PGDATA: /var/lib/postgresql/data/pgdata
+    entrypoint: ["/replica-entrypoint.sh"]
+    volumes:
+      - ./docker/postgres/replica-entrypoint.sh:/replica-entrypoint.sh:ro
+      - pg-replica:/var/lib/postgresql/data
+    depends_on:
+      postgres-primary: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U chat -d chat"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  rabbitmq-1:
+    <<: *rabbitmq
+    hostname: rabbitmq-1
+    ports: ["15673:15672"]
+    volumes:
+      - ./docker/rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+      - rabbitmq-1:/var/lib/rabbitmq
+  rabbitmq-2:
+    <<: *rabbitmq
+    hostname: rabbitmq-2
+    volumes:
+      - ./docker/rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+      - rabbitmq-2:/var/lib/rabbitmq
+  rabbitmq-3:
+    <<: *rabbitmq
+    hostname: rabbitmq-3
+    volumes:
+      - ./docker/rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+      - rabbitmq-3:/var/lib/rabbitmq
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  pg-primary:
+  pg-replica:
+  rabbitmq-1:
+  rabbitmq-2:
+  rabbitmq-3:
+  redis:
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${CHAT_SUBNET:-10.89.0.0/24}

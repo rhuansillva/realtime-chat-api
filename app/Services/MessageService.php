@@ -4,7 +4,6 @@ namespace App\Services;
 
 use App\Exceptions\IdempotencyKeyConflict;
 use App\Http\Resources\MessageResource;
-use App\Jobs\BroadcastMessageJob;
 use App\Models\Message;
 use App\Models\Room;
 use App\Models\User;
@@ -17,7 +16,10 @@ class MessageService
 {
     public const MAX_PAGE_SIZE = 100;
 
-    public function __construct(private readonly MessageRepository $messages) {}
+    public function __construct(
+        private readonly MessageRepository $messages,
+        private readonly BroadcastPublisher $publisher,
+    ) {}
 
     /**
      * @return array{items: Collection, next_before: ?int, has_more: bool}
@@ -55,18 +57,16 @@ class MessageService
                     'body' => $body,
                     'client_message_id' => $clientMessageId,
                 ]);
-                $message->setRelation('user', $author);
 
-                $payload = json_decode((new MessageResource($message))->toJson(), true);
-                BroadcastMessageJob::dispatch($room->id, $payload);
-
-                return $message;
+                return $message->setRelation('user', $author);
             });
         } catch (UniqueConstraintViolationException) {
             $existing = $this->messages->findByClientMessageId($author->id, $clientMessageId);
 
             return ['message' => $this->ensureSameRoom($existing, $room), 'created' => false];
         }
+
+        $this->publisher->publish($room->id, json_decode((new MessageResource($message))->toJson(), true));
 
         return ['message' => $message, 'created' => true];
     }
