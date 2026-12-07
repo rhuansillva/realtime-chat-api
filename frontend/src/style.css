@@ -1,0 +1,44 @@
+@import '@fontsource-variable/instrument-sans';
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: 'Instrument Sans Variable', ui-sans-serif, system-ui, sans-serif;
+
+  --color-mist: #edf1f6;
+  --color-mist-deep: #dfe5ee;
+  --color-ink: #18213a;
+  --color-slate: #5a6479;
+  --color-cobalt: #2340e0;
+  --color-cobalt-deep: #1a31b4;
+  --color-signal: #f0a030;
+  --color-signal-soft: #fdf0d9;
+  --color-danger: #c23a30;
+}
+
+@layer base {
+  html,
+  body,
+  #app {
+    height: 100%;
+  }
+
+  body {
+    @apply bg-mist font-sans text-ink antialiased;
+    font-size: 15px;
+    line-height: 1.5;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-cobalt);
+    outline-offset: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
