@@ -4,9 +4,11 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Message\IndexMessageRequest;
+use App\Http\Requests\Message\StoreMessageRequest;
 use App\Http\Resources\MessageResource;
 use App\Models\Room;
 use App\Services\MessageService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Facades\Gate;
 
@@ -30,5 +32,22 @@ class MessageController extends Controller
                 'has_more' => $page['has_more'],
             ],
         ]);
+    }
+
+    public function store(StoreMessageRequest $request, Room $room): JsonResponse
+    {
+        Gate::authorize('sendMessage', $room);
+
+        $result = $this->messages->send(
+            $room,
+            $request->user(),
+            $request->string('body')->toString(),
+            $request->string('client_message_id')->lower()->toString(),
+        );
+
+        return (new MessageResource($result['message']))
+            ->response()
+            ->setStatusCode($result['created'] ? 201 : 200)
+            ->header('Idempotent-Replayed', $result['created'] ? 'false' : 'true');
     }
 }

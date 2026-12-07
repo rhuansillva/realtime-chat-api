@@ -25,5 +25,7 @@ Route::prefix('v1')->group(function () {
         Route::get('rooms/{room}/members', [RoomMembershipController::class, 'members']);
 
         Route::get('rooms/{room}/messages', [MessageController::class, 'index']);
+        Route::post('rooms/{room}/messages', [MessageController::class, 'store'])
+            ->middleware('throttle:messages');
     });
 });

@@ -38,5 +38,13 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         RateLimiter::for('auth', fn (Request $request) => Limit::perMinute(10)->by($request->ip()));
+
+        RateLimiter::for('messages', function (Request $request) {
+            $room = $request->route('room');
+            $roomId = is_object($room) ? $room->getKey() : $room;
+
+            return Limit::perMinute(config('chat.messages_per_minute'))
+                ->by($request->user()?->id.':'.$roomId);
+        });
     }
 }
